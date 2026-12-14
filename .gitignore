@@ -1,0 +1,40 @@
+# Local secrets / config - never commit
+.env
+secrets/*
+!secrets/README.md
+!secrets/*.example
+k8s/secret.env
+*.tfvars.local
+terraform/bootstrap/terraform.tfvars
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfplan
+tfplan
+
+# Python / build / test output
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+junit.xml
+pytest-output.txt
+dist/
+health_log.txt
+health_log.txt.*
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Employer-provided assessment brief: not redistributed in a public repo
+DevOps_Engineer_Assessment_Task.pdf
