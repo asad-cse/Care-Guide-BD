@@ -266,7 +266,7 @@ One detail: after a graceful stop uvicorn re-raises the signal for the *previous
 | Layer efficiency | `requirements.txt` copied and installed before the source → the dependency layer is cached until the lock file changes; BuildKit cache mount for pip; bytecode pre-compiled (`compileall`) so the read-only filesystem never needs `.pyc` writes |
 | Multi-arch | only binary wheels (`--only-binary=:all:`): pydantic-core etc. ship musllinux wheels for amd64 and arm64, so nothing is compiled, even under QEMU |
 
-**Final image size: 📸 TODO, fill in from `make build`** (it prints the size). Expect roughly 60–80 MB: Alpine + the CPython runtime account for most of it, the app's dependencies add ~15–20 MB.
+**Final image size: 24.77 MB** (linux/amd64, measured by the CI `Build image, Trivy scan & smoke test` job, [run 49235976057](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057); `make build` prints the same figure locally). Alpine + the CPython runtime account for most of it; the app's dependencies are installed as wheels into a pip-less venv.
 
 ### docker-compose.yml
 
@@ -577,7 +577,7 @@ journalctl -u system-health.service
 
 | Decision | Choice | Trade-off / reasoning |
 |----------|--------|----------------------|
-| Language / framework | **Python + FastAPI** on uvicorn | small, readable code; async ASGI stack; widely used for APIs. Compared with Go the image is bigger (~60–80 MB vs ~10 MB) and memory use is higher (~50 MB per worker), which is acceptable for this service |
+| Language / framework | **Python + FastAPI** on uvicorn | small, readable code; async ASGI stack; widely used for APIs. Compared with Go the image is bigger (~25 MB measured vs ~10 MB) and memory use is higher (~50 MB per worker), which is acceptable for this service |
 | Runtime image | **python:3.13-alpine** over distroless/python and Debian slim | Alpine is the smallest official CPython image and has musllinux wheels for every dependency. `distroless/python3` pins an older Python and makes venv paths fragile; `slim` is ~2× larger. Hardening on top: pip removed, non-root UID, read-only filesystem. Trade-off: Alpine still contains a shell (useful for debugging, but attack surface) |
 | Workers | **1 uvicorn worker per container** | Prometheus counters stay simple (no multiprocess mode), memory is predictable, and scaling is done by replicas/HPA, which Kubernetes and the load balancer handle better than in-container process managers |
 | Dependencies | `requirements.in` → `requirements.txt` **with hashes** (`uv pip compile`) | reproducible builds; a tampered or re-uploaded wheel fails the build |
@@ -658,7 +658,7 @@ Rough on-demand prices for **ap-south-1 (Mumbai)**, 730 h/month, low traffic. Ch
 
 > ✏️ *Candidate: adjust this to match exactly how you worked.*
 
-I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed, ran and tested each part (unit tests, linters, `terraform validate`, the local stack, the k3d demo), and I can explain every line of this repository.
+I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed each part and verified what the evidence checklist below marks ✅ (unit tests, linters, `terraform validate`, config validation, the CI pipeline on GitHub); the items still marked 📸 TODO are not yet run. I can explain every line of this repository.
 
 ---
 
@@ -666,8 +666,8 @@ I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up
 
 | Item | Where | Status |
 |------|-------|--------|
-| Final image size | section 4 | 📸 TODO (`make build`) |
-| CI run on a PR, CD run on main | section 5 / `docs/evidence/` | 📸 TODO |
+| Final image size | section 4 | ✅ 24.77 MB (CI run 49235976057) |
+| CI run on a PR, CD run on main | [Actions tab](https://github.com/asad-cse/Care-Guide-BD/actions) | ✅ CD on main green (all CI gates; publish/deploy skipped until AWS is configured). 📸 TODO: CI on a feature-branch PR |
 | `terraform plan` + `apply` output | `docs/evidence/` | 📸 TODO |
 | k8s rollout/rollback transcript | `docs/evidence/k8s-rollout-demo.log` | 📸 TODO (`make k8s-demo`) |
 | 3 dashboard screenshots | `docs/screenshots/` | 📸 TODO |
