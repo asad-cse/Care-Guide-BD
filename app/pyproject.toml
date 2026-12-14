@@ -24,6 +24,8 @@ ignore = ["PLR2004"]  # magic values are fine in a service this small
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Make the package importable when invoked as plain `pytest` (CI), not only `python -m pytest`.
+pythonpath = ["."]
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]

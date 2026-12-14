@@ -19,6 +19,12 @@ on:
 permissions:
   contents: read
 
+# Explicit `shell: bash` runs steps with `-eo pipefail`, so a failing command
+# piped into `tee` still fails the step (the implicit default shell has no pipefail).
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   # Superseded PR runs are cancelled; runs called from CD on main never are.
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
