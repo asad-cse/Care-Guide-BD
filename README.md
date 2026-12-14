@@ -325,8 +325,8 @@ Optional hardening: protect `main` (require PR + passing `CI` checks), and enabl
 
 **Evidence:**
 
-* The CI run on a pull request ([PR #2](https://github.com/asad-cse/Care-Guide-BD/pull/2), [run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49251928871)) passed all gates: tests and coverage, hadolint, shellcheck, IaC validation, image build, the Trivy scan and the container smoke test.
-* The CD run on `main` ([run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057)) re-ran the same gates and computed the version. Build-push and deploy were **skipped** because no AWS account is connected (`AWS_ROLE_ARN` unset), so no image was published or deployed.
+* The CI run on a pull request ([PR #1](https://github.com/asad-cse/Care-Guide-BD/pull/1), [run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49257624701)) passed all gates: tests and coverage, hadolint, shellcheck, IaC validation, image build, the Trivy scan and the container smoke test.
+* The CD run on `main` ([run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49258840878)) re-ran the same gates and computed the version. Build-push and deploy were **skipped** because no AWS account is connected (`AWS_ROLE_ARN` unset), so no image was published or deployed.
 
 ![CI on a pull request](docs/screenshots/github-ci-pr.png)
 ![CD on main](docs/screenshots/github-cd-main.png)
@@ -743,7 +743,7 @@ I used an AI coding assistant as a pair-programmer: to scaffold files, look up c
 | Item | Where | Status |
 |------|-------|--------|
 | Final image size | section 4 | ✅ 67.8 MB uncompressed / ~24 MB compressed |
-| CI run on a PR, CD run on main | [PR #2 CI](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49251928871), [CD on main](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057) | ✅ all CI gates green; CD publish/deploy skipped (no AWS account) |
+| CI run on a PR, CD run on main | [PR #1 CI](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49257624701), [CD on main](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49258840878) | ✅ all CI gates green; CD publish/deploy skipped (no AWS account) |
 | Screenshots of every step | [`docs/screenshots/`](docs/screenshots/README.md) | ✅ |
 | Terraform `fmt` / `validate` (both stacks) | [`docs/evidence/terraform-validate.log`](docs/evidence/terraform-validate.log) | ✅ |
 | `terraform plan` + `apply` output | `docs/evidence/` | ⏳ not run: needs an AWS account |
