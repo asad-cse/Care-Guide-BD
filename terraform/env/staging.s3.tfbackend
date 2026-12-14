@@ -1,0 +1,6 @@
+# Replace <ACCOUNT_ID> with the value from `terraform -chdir=terraform/bootstrap output state_bucket`.
+bucket       = "devops-task-tfstate-<ACCOUNT_ID>-ap-south-1"
+key          = "devops-task/staging/terraform.tfstate"
+region       = "ap-south-1"
+encrypt      = true
+use_lockfile = true
