@@ -186,13 +186,14 @@ jobs:
           cache-to: type=gha,scope=ci,mode=max
 
       - name: Image size
-        # `docker image inspect .Size` means different things across Docker
-        # versions (compressed with the containerd image store, uncompressed
-        # with the classic store), so measure both explicitly.
+        # `docker image inspect .Size` and `docker save` both report compressed
+        # layers with the containerd image store (GitHub runners) but
+        # uncompressed ones with the classic store. Measure the unpacked
+        # filesystem with du instead, and the compressed size with gzip.
         run: |
-          raw=$(docker save "$IMAGE" | wc -c)
+          unpacked_kib=$(docker run --rm --entrypoint sh "$IMAGE" -c 'du -sxk / 2>/dev/null; true' | awk '{ print $1 }')
           gz=$(docker save "$IMAGE" | gzip -c | wc -c)
-          awk -v r="$raw" -v g="$gz" 'BEGIN { printf "### Image size: %.1f MB uncompressed, %.1f MB compressed (gzip)\n", r/1e6, g/1e6 }' \
+          awk -v u="$unpacked_kib" -v g="$gz" 'BEGIN { printf "### Image size: %.1f MB unpacked, %.1f MB compressed\n", u*1024/1e6, g/1e6 }' \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Trivy - fail on CRITICAL vulnerabilities
