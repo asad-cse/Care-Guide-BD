@@ -1,0 +1,6 @@
+# Alternative to the systemd timer: /etc/cron.d/system-health
+# Runs every 5 minutes as root; warnings/critical messages go to stderr and are
+# mailed by cron (MAILTO) if configured.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/5 * * * * root /usr/local/bin/system_health.sh --quiet --log-file /var/log/system-health/health_log.txt

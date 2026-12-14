@@ -1,0 +1,28 @@
+# /etc/systemd/system/system-health.service
+# One-shot run of the health check; triggered every 5 minutes by
+# system-health.timer. Exit code 1/2 (warning/critical) marks the run as
+# failed in `systemctl status`, which is what monitoring tools look for.
+[Unit]
+Description=Host health check (CPU, memory, disk, load)
+Documentation=https://github.com/asad-cse/Care-Guide-BD#step-6-linux-automation
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/system_health.sh --quiet --json --log-file /var/log/system-health/health_log.txt
+# Optional: Slack/Discord webhook URL, kept out of the unit file.
+EnvironmentFile=-/etc/default/system-health
+
+# Hardening: the script only reads /proc and writes its own log directory.
+DynamicUser=yes
+LogsDirectory=system-health
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=60
