@@ -2,7 +2,7 @@
 
 This repository takes a small Python (FastAPI) web service through containerization, CI/CD with security gates, AWS infrastructure as code, a Kubernetes deployment, a full metrics and logging stack, and host automation.
 
-> **Status of evidence:** everything marked **📸 TODO** (image size, screenshots, `terraform apply` logs, the Kubernetes rollout transcript, CI run links) has to be captured from a real run. The commands that produce each item are listed next to it. Nothing in this README is invented output.
+> **Status of evidence:** every output, screenshot and number in this README comes from a real run. The [evidence checklist](#evidence-checklist) at the end says which items were captured and where. The only items not run are those that need an AWS account (`terraform plan`/`apply` and the deploy jobs of the CD pipeline). Nothing in this README is invented output.
 
 ---
 
@@ -23,6 +23,8 @@ This repository takes a small Python (FastAPI) web service through containerizat
 13. [AWS cost estimate](#13-aws-cost-estimate)
 14. [What I would improve with more time](#14-what-i-would-improve-with-more-time)
 15. [Use of AI tools](#15-use-of-ai-tools)
+
+**Screenshots of every step:** [`docs/screenshots/`](docs/screenshots/README.md) (CI/CD runs, tests, containers, Kubernetes rollout, dashboards, alerting, logs, health script).
 
 ---
 
@@ -112,6 +114,8 @@ make run                   # run the app without Docker on :8080
 ```
 
 Measured locally: **20 tests pass**, coverage **91 %** (statements + branches). CI fails below 70 %.
+
+![pytest and ruff output](docs/screenshots/unit-tests.png)
 
 ---
 
@@ -266,11 +270,15 @@ One detail: after a graceful stop uvicorn re-raises the signal for the *previous
 | Layer efficiency | `requirements.txt` copied and installed before the source → the dependency layer is cached until the lock file changes; BuildKit cache mount for pip; bytecode pre-compiled (`compileall`) so the read-only filesystem never needs `.pyc` writes |
 | Multi-arch | only binary wheels (`--only-binary=:all:`): pydantic-core etc. ship musllinux wheels for amd64 and arm64, so nothing is compiled, even under QEMU |
 
-**Final image size: 24.77 MB** (linux/amd64, measured by the CI `Build image, Trivy scan & smoke test` job, [run 49235976057](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057); `make build` prints the same figure locally). Alpine + the CPython runtime account for most of it; the app's dependencies are installed as wheels into a pip-less venv.
+**Final image size: 67.8 MB uncompressed** (`docker images`, linux/amd64), **~24 MB compressed**, which is what a registry stores and a node pulls (`docker save | gzip`). The CI job prints both in its step summary. It measures the `docker save` archive, so its uncompressed figure (~71 MB) includes a few MB of tar overhead. Layers: Alpine + CPython runtime ~46 MB, the dependency venv 17.8 MB, the app code 47 kB. The dependencies are installed as wheels into a pip-less venv.
+
+![App endpoints, metrics and JSON logs](docs/screenshots/app-endpoints.png)
 
 ### docker-compose.yml
 
 Port `8080:8080`, `healthcheck` (same built-in command), `restart: unless-stopped`, CPU/memory `limits` and `reservations`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, log rotation (`max-size 10m × 3`), `stop_grace_period: 30s` (longer than drain + shutdown timeout).
+
+![docker compose ps and image size](docs/screenshots/docker-compose-ps.png)
 
 ---
 
@@ -315,7 +323,13 @@ The IAM role's trust policy only accepts tokens whose `sub` is `repo:<owner>/<re
 
 Optional hardening: protect `main` (require PR + passing `CI` checks), and enable Dependabot alerts and secret scanning.
 
-**Evidence: 📸 TODO.** Link a green `CI` run on a PR and a green `CD` run (build → staging deploy), or add screenshots to `docs/evidence/`.
+**Evidence:**
+
+* The CI run on a pull request ([PR #2](https://github.com/asad-cse/Care-Guide-BD/pull/2), [run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49251928871)) passed all gates: tests and coverage, hadolint, shellcheck, IaC validation, image build, the Trivy scan and the container smoke test.
+* The CD run on `main` ([run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057)) re-ran the same gates and computed the version. Build-push and deploy were **skipped** because no AWS account is connected (`AWS_ROLE_ARN` unset), so no image was published or deployed.
+
+![CI on a pull request](docs/screenshots/github-ci-pr.png)
+![CD on main](docs/screenshots/github-cd-main.png)
 
 ---
 
@@ -366,7 +380,9 @@ cd bootstrap && terraform destroy   # bucket has prevent_destroy; empty and remo
 
 Or use `make tf-plan TF_ENV=staging` and `make tf-apply TF_ENV=staging`.
 
-**Evidence: 📸 TODO.** Add the `terraform plan` output and a screenshot or log of a successful `apply` (plus `curl $(terraform output -raw app_url)`) to `docs/evidence/`. Then destroy the resources.
+**Evidence:** [`docs/evidence/terraform-validate.log`](docs/evidence/terraform-validate.log) contains `terraform init -backend=false`, `fmt -check` and `validate` for both stacks (all pass). `terraform plan` and `apply` were **not** run for this submission: both need AWS credentials, because even `plan` reads the live account. With an account configured, the commands above produce them; save the output to `docs/evidence/` and destroy the resources afterwards.
+
+![terraform validate](docs/screenshots/terraform-validate.png)
 
 ---
 
@@ -420,9 +436,57 @@ kubectl -n devops-task rollout status deployment/devops-task
 curl -s localhost:8081/          # "version":"1.0.0"
 ```
 
-**Output: 📸 TODO.** Paste the relevant part of `docs/evidence/k8s-rollout-demo.log` here, including the line `load test: N requests sent during the rollout, 0 non-200 responses`.
+**Output** (real run on k3d v5.9.0 / k3s v1.35, 2026-12-14). Excerpt from [`docs/evidence/k8s-rollout-demo.log`](docs/evidence/k8s-rollout-demo.log): repeated `Waiting for ...` lines and the `annotate` commands are trimmed. A curl loop hit the Ingress every 100 ms during both the update and the rollback, and **no request failed**. The per-request status codes are in [`rollout-status-codes.txt`](docs/evidence/rollout-status-codes.txt) and [`rollback-status-codes.txt`](docs/evidence/rollback-status-codes.txt). After `rollout undo`, revision 1 becomes revision 3 and keeps its original change-cause, `deploy 1.0.0`.
+
+```text
+# 4. Zero-downtime rolling update 1.0.0 -> 1.1.0 (load loop running)
+
+$ kubectl -n devops-task set image deployment/devops-task app=devops-task:1.1.0
+deployment.apps/devops-task image updated
+
+
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+
+# load test: 172 requests sent during the rollout, 0 non-200 responses
+
+$ curl -s http://localhost:8081/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.1.0"}
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+1         deploy 1.0.0
+2         update to 1.1.0
+
+
+# 5. Roll back to the previous revision with kubectl rollout undo (load loop running)
+
+$ kubectl -n devops-task rollout undo deployment/devops-task
+deployment.apps/devops-task rolled back
+
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+
+# load test: 184 requests sent during the rollout, 0 non-200 responses
+
+$ curl -s http://localhost:8081/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+2         update to 1.1.0
+3         deploy 1.0.0
+```
 
 Why it is zero-downtime: `maxUnavailable: 0` means old pods are only removed once a new pod has been Ready for `minReadySeconds`. On SIGTERM the old pod reports 503 on `/health` and keeps serving for `SHUTDOWN_DRAIN_DELAY` (5 s) while kube-proxy and Traefik remove its endpoint, then finishes in-flight requests.
+
+![k3d cluster state](docs/screenshots/k8s-cluster.png)
+![Rolling update and rollback under load](docs/screenshots/k8s-rollout-rollback.png)
 
 ### How this would change for production on EKS
 
@@ -477,10 +541,10 @@ Data sources ([`datasources.yml`](monitoring/grafana/provisioning/datasources/da
 | Dashboard | Panels |
 |-----------|--------|
 | **Application** (`application.json`) | request rate, 5xx ratio, p95 latency, healthy instances; request rate by route/status; error-rate time series with the 5 % threshold drawn; **p50/p95/p99** latency; errors by route; **Loki log volume by level** (same time axis) + **error/warning logs panel** next to the metrics + all app logs. A `route` variable filters everything |
-| **Host** (`host.json`) | CPU %, memory %, root disk %, load per core; CPU by mode; memory breakdown; load average; swap; **filesystem usage per mount**; disk I/O; **network rx/tx** and errors |
+| **Host** (`host.json`) | CPU %, memory %, disk % of the fullest real filesystem, load per core; CPU by mode; memory breakdown; load average; swap; **filesystem usage per mount**; disk I/O; **network rx/tx** and errors |
 | **Containers** (`containers.json`) | **CPU per container**, CPU vs. CPU limit; **memory working set per container**; **memory usage relative to the configured limit** (bar gauge + time series with the 90 % line); OOM events; network rx/tx per container; container logs |
 
-**Screenshots: 📸 TODO.** After `docker compose up -d --build && make traffic`, save `docs/screenshots/application.png`, `host.png` and `containers.png`:
+**Screenshots** (local `docker compose` stack on Docker Desktop, 2026-12-14, times UTC). The Application dashboard covers a 10-minute run: about 16 req/s, then a 3-minute window where ~25 % of requests hit `/simulate/error`, then recovery. The 5xx ratio, the `Errors by route` panel and the red `error` bars in the Loki log-volume panel rise together, and the error log lines appear beside them. The Host and Containers dashboards were captured during a second, shorter run. Regenerate them with `docker compose up -d --build && make traffic`.
 
 ![Application dashboard](docs/screenshots/application.png)
 ![Host dashboard](docs/screenshots/host.png)
@@ -515,7 +579,7 @@ Alertmanager groups by `alertname` and `severity`, repeats critical alerts every
 | Container | Mounts / privileges | Why |
 |-----------|--------------------|-----|
 | Node Exporter | `/proc:/host/proc:ro`, `/sys:/host/sys:ro`, `/:/rootfs:ro`, `pid: host` | reads the **host's** CPU, memory, load and filesystem statistics instead of the container's. All read-only. `pid: host` makes process and load figures reflect the host. It stays on the internal network instead of `network_mode: host`, so it publishes nothing; the trade-off is that network counters show the container's interface (documented) |
-| cAdvisor | `privileged: true`, `/dev/kmsg`, `/:/rootfs:ro`, `/var/run:ro`, `/sys:ro`, `/var/lib/docker:ro` | needs every container's cgroup files (`/sys/fs/cgroup`), Docker's state (`/var/lib/docker`, `/var/run/docker.sock`) and kernel OOM messages (`/dev/kmsg`). With cgroup v2 it fails to read some stats without privileges. Mitigations: read-only mounts, internal network, `--enable_metrics` limited to cpu/memory/network/oom |
+| cAdvisor | `privileged: true`, `/dev/kmsg`, `/:/rootfs:ro`, `/var/run/docker.sock:ro`, `/sys:ro`, `/var/lib/docker:ro` | needs every container's cgroup files (`/sys/fs/cgroup`), Docker's state (`/var/lib/docker`, `/var/run/docker.sock`) and kernel OOM messages (`/dev/kmsg`). With cgroup v2 it fails to read some stats without privileges. Mitigations: read-only mounts, internal network, `--enable_metrics` limited to cpu/memory/network/oom |
 | Alloy | `/var/run/docker.sock:ro`, runs as root | Docker discovery and log tailing go through the Docker API. `:ro` does **not** make the API read-only: socket access is effectively root on the host. Accepted for a single dev host; see improvements (socket proxy) |
 
 ### Walkthrough: "An error spike appears on the Application dashboard. How do you find the cause?"
@@ -527,6 +591,14 @@ Alertmanager groups by `alertname` and `severity`, repeats critical alerts every
 5. **Check alert history.** Grafana → Alerting shows when `AppHighErrorRate` started firing, which helps build the timeline for the post-mortem.
 
 Try it locally: `make traffic` creates exactly such a spike (60 × HTTP 500 on `/simulate/error`).
+
+**Recorded run:** [`docs/evidence/alert-app-high-error-rate.log`](docs/evidence/alert-app-high-error-rate.log) shows the spike from the screenshot above end to end. `AppHighErrorRate` went *pending* at 08:56:15 when the 5-minute error ratio crossed 5 %, was *firing* at 09:01:15 after the `for: 5m` window (ratio 9.5 %), and resolved at 09:02:15. Alertmanager routed it to the `slack-critical` receiver. Locally the delivery fails because the webhook file still holds the example placeholder.
+
+A second, longer spike (30 % errors for 8 minutes) was captured while the alert was firing. The screenshots show the alert in Grafana, the same alert in Alertmanager with its route, and the matching error lines in Loki:
+
+![AppHighErrorRate firing in Grafana](docs/screenshots/grafana-alert-firing.png)
+![Alertmanager active alert and routing tree](docs/screenshots/alertmanager-firing.png)
+![Loki: error logs during the spike](docs/screenshots/grafana-loki-error-logs.png)
 
 ---
 
@@ -571,13 +643,17 @@ journalctl -u system-health.service
 */5 * * * * root /usr/local/bin/system_health.sh --quiet --log-file /var/log/system-health/health_log.txt
 ```
 
+Real run inside `ubuntu:24.04` (`make health`). It shows exit codes 0 (healthy), 1 (warning) and 2 (critical), the JSON output and the log file:
+
+![system_health.sh output](docs/screenshots/system-health.png)
+
 ---
 
 ## 10. Design decisions
 
 | Decision | Choice | Trade-off / reasoning |
 |----------|--------|----------------------|
-| Language / framework | **Python + FastAPI** on uvicorn | small, readable code; async ASGI stack; widely used for APIs. Compared with Go the image is bigger (~25 MB measured vs ~10 MB) and memory use is higher (~50 MB per worker), which is acceptable for this service |
+| Language / framework | **Python + FastAPI** on uvicorn | small, readable code; async ASGI stack; widely used for APIs. Compared with Go the image is bigger (67.8 MB uncompressed / ~24 MB compressed, against roughly 10–15 MB for a static Go binary) and memory use is higher (~50 MB per worker), which is acceptable for this service |
 | Runtime image | **python:3.13-alpine** over distroless/python and Debian slim | Alpine is the smallest official CPython image and has musllinux wheels for every dependency. `distroless/python3` pins an older Python and makes venv paths fragile; `slim` is ~2× larger. Hardening on top: pip removed, non-root UID, read-only filesystem. Trade-off: Alpine still contains a shell (useful for debugging, but attack surface) |
 | Workers | **1 uvicorn worker per container** | Prometheus counters stay simple (no multiprocess mode), memory is predictable, and scaling is done by replicas/HPA, which Kubernetes and the load balancer handle better than in-container process managers |
 | Dependencies | `requirements.in` → `requirements.txt` **with hashes** (`uv pip compile`) | reproducible builds; a tampered or re-uploaded wheel fails the build |
@@ -658,7 +734,7 @@ Rough on-demand prices for **ap-south-1 (Mumbai)**, 730 h/month, low traffic. Ch
 
 > ✏️ *Candidate: adjust this to match exactly how you worked.*
 
-I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed each part and verified what the evidence checklist below marks ✅ (unit tests, linters, `terraform validate`, config validation, the CI pipeline on GitHub); the items still marked 📸 TODO are not yet run. I can explain every line of this repository.
+I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed each part and verified what the evidence checklist below marks ✅: unit tests, linters, config validation, the CI pipeline on GitHub, the local observability stack with a real error spike and alert, and the k3d rollout demo. Items marked ⏳ (they need an AWS account) were not run. I can explain every line of this repository.
 
 ---
 
@@ -666,11 +742,14 @@ I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up
 
 | Item | Where | Status |
 |------|-------|--------|
-| Final image size | section 4 | ✅ 24.77 MB (CI run 49235976057) |
-| CI run on a PR, CD run on main | [Actions tab](https://github.com/asad-cse/Care-Guide-BD/actions) | ✅ CD on main green (all CI gates; publish/deploy skipped until AWS is configured). 📸 TODO: CI on a feature-branch PR |
-| `terraform plan` + `apply` output | `docs/evidence/` | 📸 TODO |
-| k8s rollout/rollback transcript | `docs/evidence/k8s-rollout-demo.log` | 📸 TODO (`make k8s-demo`) |
-| 3 dashboard screenshots | `docs/screenshots/` | 📸 TODO |
+| Final image size | section 4 | ✅ 67.8 MB uncompressed / ~24 MB compressed |
+| CI run on a PR, CD run on main | [PR #2 CI](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49251928871), [CD on main](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057) | ✅ all CI gates green; CD publish/deploy skipped (no AWS account) |
+| Screenshots of every step | [`docs/screenshots/`](docs/screenshots/README.md) | ✅ |
+| Terraform `fmt` / `validate` (both stacks) | [`docs/evidence/terraform-validate.log`](docs/evidence/terraform-validate.log) | ✅ |
+| `terraform plan` + `apply` output | `docs/evidence/` | ⏳ not run: needs an AWS account |
+| Error spike → `AppHighErrorRate` firing → Alertmanager | [`docs/evidence/alert-app-high-error-rate.log`](docs/evidence/alert-app-high-error-rate.log) | ✅ |
+| k8s rollout/rollback transcript | [`docs/evidence/k8s-rollout-demo.log`](docs/evidence/k8s-rollout-demo.log) | ✅ 0 failed requests in 172 (update) + 184 (rollback) |
+| 3 dashboard screenshots | [`docs/screenshots/`](docs/screenshots/) | ✅ |
 | Unit tests + coverage | `make test` | ✅ 20 tests, 91 % locally |
-| ruff / hadolint / shellcheck | `make lint` | ✅ clean locally |
+| ruff / hadolint / shellcheck | `make lint`, CI | ✅ clean locally and in CI |
 | `terraform validate` (both stacks) | — | ✅ locally |

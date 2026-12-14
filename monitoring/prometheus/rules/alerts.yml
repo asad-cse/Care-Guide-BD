@@ -89,7 +89,12 @@ groups:
           description: "Filesystem usage above 90% - writes (logs, Docker layers, TSDB) will start failing soon."
 
       - alert: HostHighCpuUsage
-        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 90
+        # Busy time / total time, rather than 1 - idle: on VMs whose per-mode
+        # counters do not add up to wall time (e.g. Docker Desktop) "1 - idle"
+        # overstates usage; this form is identical on a normal host.
+        expr: |
+          100 * sum by (instance) (rate(node_cpu_seconds_total{mode!="idle"}[5m]))
+            / sum by (instance) (rate(node_cpu_seconds_total[5m])) > 90
         for: 15m
         labels:
           severity: warning

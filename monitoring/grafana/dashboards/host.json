@@ -101,7 +101,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\", instance=~\"$instance\"}[$__rate_interval])))",
+          "expr": "100 * sum(rate(node_cpu_seconds_total{mode!=\"idle\", instance=~\"$instance\"}[$__rate_interval])) / sum(rate(node_cpu_seconds_total{instance=~\"$instance\"}[$__rate_interval]))",
           "refId": "A",
           "legendFormat": "__auto"
         }
@@ -217,7 +217,7 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Root disk usage",
+      "title": "Disk usage (fullest filesystem)",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -235,7 +235,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - node_filesystem_avail_bytes{mountpoint=\"/\", instance=~\"$instance\"} / node_filesystem_size_bytes{mountpoint=\"/\", instance=~\"$instance\"})",
+          "expr": "max(100 * (1 - node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|nsfs\", instance=~\"$instance\"} / node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|nsfs\", instance=~\"$instance\"}))",
           "refId": "A",
           "legendFormat": "__auto"
         }
@@ -302,7 +302,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "node_load1{instance=~\"$instance\"} / count(node_cpu_seconds_total{mode=\"idle\", instance=~\"$instance\"})",
+          "expr": "node_load1{instance=~\"$instance\"} / on(instance) count by (instance) (node_cpu_seconds_total{mode=\"idle\", instance=~\"$instance\"})",
           "refId": "A",
           "legendFormat": "__auto"
         }

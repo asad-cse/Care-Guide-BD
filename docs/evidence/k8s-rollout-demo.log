@@ -1,0 +1,300 @@
+
+# 1. Create local k3d cluster (1 server, 2 agents, Traefik ingress on :8081)
+
+$ k3d cluster create --config k8s/k3d-cluster.yaml --wait
+[36mINFO[0m[0000] Using config file k8s/k3d-cluster.yaml (k3d.io/v1alpha5#simple) 
+[36mINFO[0m[0000] portmapping '8081:80' targets the loadbalancer: defaulting to [servers:*:proxy agents:*:proxy] 
+[36mINFO[0m[0000] Prep: Network                                
+[36mINFO[0m[0000] Created network 'k3d-devops-task'            
+[36mINFO[0m[0000] Created image volume k3d-devops-task-images  
+[36mINFO[0m[0000] Starting new tools node...                   
+[36mINFO[0m[0001] Creating node 'k3d-devops-task-server-0'     
+[36mINFO[0m[0002] Pulling image 'ghcr.io/k3d-io/k3d-tools:5.9.0' 
+[36mINFO[0m[0005] Pulling image 'docker.io/rancher/k3s:v1.35.5-k3s1' 
+[36mINFO[0m[0006] Starting node 'k3d-devops-task-tools'        
+[36mINFO[0m[0019] Creating node 'k3d-devops-task-agent-0'      
+[36mINFO[0m[0019] Creating node 'k3d-devops-task-agent-1'      
+[36mINFO[0m[0019] Creating LoadBalancer 'k3d-devops-task-serverlb' 
+[36mINFO[0m[0021] Pulling image 'ghcr.io/k3d-io/k3d-proxy:5.9.0' 
+[36mINFO[0m[0033] Using the k3d-tools node to gather environment information 
+[36mINFO[0m[0034] Starting new tools node...                   
+[36mINFO[0m[0034] Starting node 'k3d-devops-task-tools'        
+[36mINFO[0m[0036] Starting cluster 'devops-task'               
+[36mINFO[0m[0036] Starting servers...                          
+[36mINFO[0m[0036] Starting node 'k3d-devops-task-server-0'     
+[36mINFO[0m[0044] Starting agents...                           
+[36mINFO[0m[0046] Starting node 'k3d-devops-task-agent-1'      
+[36mINFO[0m[0046] Starting node 'k3d-devops-task-agent-0'      
+[36mINFO[0m[0051] Starting helpers...                          
+[36mINFO[0m[0051] Starting node 'k3d-devops-task-serverlb'     
+[36mINFO[0m[0058] Injecting records for hostAliases (incl. host.k3d.internal) and for 5 network members into CoreDNS configmap... 
+[36mINFO[0m[0061] Cluster 'devops-task' created successfully!  
+[36mINFO[0m[0062] You can now use it like this:                
+kubectl cluster-info
+
+$ kubectl get nodes -o wide
+NAME                       STATUS   ROLES           AGE   VERSION        INTERNAL-IP   EXTERNAL-IP   OS-IMAGE           KERNEL-VERSION     CONTAINER-RUNTIME
+k3d-devops-task-agent-0    Ready    <none>          12s   v1.35.5+k3s1   172.22.0.5    <none>        K3s v1.35.5+k3s1   5.15.49-linuxkit   containerd://2.2.3-k3s1
+k3d-devops-task-agent-1    Ready    <none>          12s   v1.35.5+k3s1   172.22.0.4    <none>        K3s v1.35.5+k3s1   5.15.49-linuxkit   containerd://2.2.3-k3s1
+k3d-devops-task-server-0   Ready    control-plane   18s   v1.35.5+k3s1   172.22.0.3    <none>        K3s v1.35.5+k3s1   5.15.49-linuxkit   containerd://2.2.3-k3s1
+
+# 2. Build two versions of the image and import them into the cluster
+
+$ docker build --build-arg VERSION=1.0.0 -t devops-task:1.0.0 .
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile:
+#1 transferring dockerfile: 3.17kB 0.0s done
+#1 DONE 0.1s
+
+#2 [internal] load .dockerignore
+#2 transferring context: 444B 0.0s done
+#2 DONE 0.1s
+
+#3 resolve image config for docker.io/docker/dockerfile:1.12
+#3 DONE 4.5s
+
+#4 docker-image://docker.io/docker/dockerfile:1.12@sha256:93bfd3b68c109427185cd78b4779fc82b484b0b7618e36d0f104d4d801e66d25
+#4 CACHED
+
+#5 [internal] load build definition from Dockerfile
+#5 DONE 0.0s
+
+#6 [internal] load metadata for docker.io/library/python:3.13.18-alpine3.25@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+#6 DONE 4.2s
+
+#7 [internal] load .dockerignore
+#7 DONE 0.0s
+
+#8 [build 1/6] FROM docker.io/library/python:3.13.18-alpine3.25@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+#8 CACHED
+
+#9 [internal] load build context
+#9 transferring context: 35.29kB 0.0s done
+#9 DONE 0.0s
+
+#10 [build 2/6] RUN python -m venv --without-pip /opt/venv
+#10 CACHED
+
+#11 [build 3/6] COPY app/requirements.txt /tmp/requirements.txt
+#11 CACHED
+
+#12 [build 4/6] RUN --mount=type=cache,target=/root/.cache/pip     pip --python /opt/venv/bin/python install         --require-hashes --no-deps --only-binary=:all: -r /tmp/requirements.txt
+#12 CACHED
+
+#13 [build 5/6] COPY app/devops_task/ /opt/app/devops_task/
+#13 CACHED
+
+#14 [build 6/6] RUN printf '__version__ = "%s"\n' "1.0.0" > /opt/app/devops_task/_version.py     && python -m compileall -q /opt/app /opt/venv
+#14 DONE 0.8s
+
+#15 [stage-1 2/5] RUN python -m pip uninstall --yes --quiet pip     && addgroup -S -g 65532 app     && adduser -S -D -H -u 65532 -G app -s /sbin/nologin app
+#15 3.603 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#15 DONE 3.8s
+
+#16 [stage-1 3/5] COPY --from=build /opt/venv /opt/venv
+#16 DONE 0.2s
+
+#17 [stage-1 4/5] COPY --from=build /opt/app /opt/app
+#17 DONE 0.0s
+
+#18 [stage-1 5/5] WORKDIR /opt/app
+#18 DONE 0.0s
+
+#19 exporting to image
+#19 exporting layers
+#19 exporting layers 0.2s done
+#19 writing image sha256:b5430ebbd1ade356a4a002c12c622e0634af0ec0bbdeeeada8accf4475ab33f0 done
+#19 naming to docker.io/library/devops-task:1.0.0 done
+#19 DONE 0.2s
+
+$ docker build --build-arg VERSION=1.1.0 -t devops-task:1.1.0 .
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 3.17kB done
+#1 DONE 0.0s
+
+#2 [internal] load .dockerignore
+#2 transferring context: 444B done
+#2 DONE 0.0s
+
+#3 resolve image config for docker.io/docker/dockerfile:1.12
+#3 DONE 1.3s
+
+#4 docker-image://docker.io/docker/dockerfile:1.12@sha256:93bfd3b68c109427185cd78b4779fc82b484b0b7618e36d0f104d4d801e66d25
+#4 CACHED
+
+#5 [internal] load build definition from Dockerfile
+#5 DONE 0.0s
+
+#6 [internal] load metadata for docker.io/library/python:3.13.18-alpine3.25@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+#6 DONE 0.0s
+
+#7 [internal] load .dockerignore
+#7 DONE 0.0s
+
+#8 [build 1/6] FROM docker.io/library/python:3.13.18-alpine3.25@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+#8 CACHED
+
+#9 [internal] load build context
+#9 transferring context: 965B done
+#9 DONE 0.0s
+
+#10 [build 2/6] RUN python -m venv --without-pip /opt/venv
+#10 CACHED
+
+#11 [build 3/6] COPY app/requirements.txt /tmp/requirements.txt
+#11 CACHED
+
+#12 [build 4/6] RUN --mount=type=cache,target=/root/.cache/pip     pip --python /opt/venv/bin/python install         --require-hashes --no-deps --only-binary=:all: -r /tmp/requirements.txt
+#12 CACHED
+
+#13 [build 5/6] COPY app/devops_task/ /opt/app/devops_task/
+#13 CACHED
+
+#14 [build 6/6] RUN printf '__version__ = "%s"\n' "1.1.0" > /opt/app/devops_task/_version.py     && python -m compileall -q /opt/app /opt/venv
+#14 DONE 2.3s
+
+#15 [stage-1 2/5] RUN python -m pip uninstall --yes --quiet pip     && addgroup -S -g 65532 app     && adduser -S -D -H -u 65532 -G app -s /sbin/nologin app
+#15 7.499 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#15 DONE 7.7s
+
+#16 [stage-1 3/5] COPY --from=build /opt/venv /opt/venv
+#16 DONE 0.2s
+
+#17 [stage-1 4/5] COPY --from=build /opt/app /opt/app
+#17 DONE 0.0s
+
+#18 [stage-1 5/5] WORKDIR /opt/app
+#18 DONE 0.0s
+
+#19 exporting to image
+#19 exporting layers
+#19 exporting layers 0.2s done
+#19 writing image sha256:477b3dfe21a029362acc4345956cca100231e8f3cb267fda7840e5ac1fb54662 done
+#19 naming to docker.io/library/devops-task:1.1.0 done
+#19 DONE 0.2s
+
+$ k3d image import -c devops-task devops-task:1.0.0 devops-task:1.1.0
+[36mINFO[0m[0000] Importing image(s) into cluster 'devops-task' 
+[36mINFO[0m[0000] Saving 2 image(s) from runtime...            
+[36mINFO[0m[0007] Importing images into nodes...               
+[36mINFO[0m[0007] Importing images from tarball '/k3d/images/k3d-devops-task-images-20261214151111.tar' into node 'k3d-devops-task-server-0'... 
+[36mINFO[0m[0007] Importing images from tarball '/k3d/images/k3d-devops-task-images-20261214151111.tar' into node 'k3d-devops-task-agent-1'... 
+[36mINFO[0m[0007] Importing images from tarball '/k3d/images/k3d-devops-task-images-20261214151111.tar' into node 'k3d-devops-task-agent-0'... 
+[36mINFO[0m[0030] Removing the tarball(s) from image volume... 
+[36mINFO[0m[0031] Removing k3d-tools node...                   
+[36mINFO[0m[0032] Successfully imported image(s)               
+[36mINFO[0m[0032] Successfully imported 2 image(s) into 1 cluster(s) 
+
+# 3. Deploy 1.0.0 with kustomize
+created k8s/secret.env from the example (git-ignored)
+
+$ kubectl apply -k k8s
+namespace/devops-task created
+serviceaccount/devops-task created
+configmap/devops-task-config created
+secret/devops-task-secrets-77htdf862b created
+service/devops-task created
+deployment.apps/devops-task created
+poddisruptionbudget.policy/devops-task created
+horizontalpodautoscaler.autoscaling/devops-task created
+ingress.networking.k8s.io/devops-task created
+networkpolicy.networking.k8s.io/default-deny-all created
+networkpolicy.networking.k8s.io/devops-task-allow-http created
+
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=120s
+Waiting for deployment "devops-task" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "devops-task" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "devops-task" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "devops-task" rollout to finish: 1 of 2 updated replicas are available...
+deployment "devops-task" successfully rolled out
+
+$ kubectl -n devops-task annotate deployment/devops-task kubernetes.io/change-cause=deploy 1.0.0 --overwrite
+deployment.apps/devops-task annotated
+
+$ kubectl -n devops-task get deploy,rs,pods,svc,ingress,hpa -o wide
+NAME                          READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES              SELECTOR
+deployment.apps/devops-task   2/2     2            2           18s   app          devops-task:1.0.0   app.kubernetes.io/name=devops-task
+
+NAME                                    DESIRED   CURRENT   READY   AGE   CONTAINERS   IMAGES              SELECTOR
+replicaset.apps/devops-task-7d4468796   2         2         2       18s   app          devops-task:1.0.0   app.kubernetes.io/name=devops-task,pod-template-hash=7d4468796
+
+NAME                              READY   STATUS    RESTARTS   AGE   IP          NODE                       NOMINATED NODE   READINESS GATES
+pod/devops-task-7d4468796-pvn8w   1/1     Running   0          18s   10.42.0.4   k3d-devops-task-server-0   <none>           <none>
+pod/devops-task-7d4468796-qg87d   1/1     Running   0          18s   10.42.2.6   k3d-devops-task-agent-0    <none>           <none>
+
+NAME                  TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+service/devops-task   ClusterIP   10.43.41.173   <none>        80/TCP    19s   app.kubernetes.io/name=devops-task
+
+NAME                                    CLASS     HOSTS   ADDRESS                            PORTS   AGE
+ingress.networking.k8s.io/devops-task   traefik   *       172.22.0.3,172.22.0.4,172.22.0.5   80      18s
+
+NAME                                              REFERENCE                TARGETS              MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/devops-task   Deployment/devops-task   cpu: <unknown>/70%   2         5         2          18s
+
+$ curl -s http://localhost:8081/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
+# 4. Zero-downtime rolling update 1.0.0 -> 1.1.0 (load loop running)
+
+$ kubectl -n devops-task set image deployment/devops-task app=devops-task:1.1.0
+deployment.apps/devops-task image updated
+
+$ kubectl -n devops-task annotate deployment/devops-task kubernetes.io/change-cause=update to 1.1.0 --overwrite
+deployment.apps/devops-task annotated
+
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+
+# load test: 172 requests sent during the rollout, 0 non-200 responses
+
+$ curl -s http://localhost:8081/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.1.0"}
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+1         deploy 1.0.0
+2         update to 1.1.0
+
+
+# 5. Roll back to the previous revision with kubectl rollout undo (load loop running)
+
+$ kubectl -n devops-task rollout undo deployment/devops-task
+deployment.apps/devops-task rolled back
+
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+
+# load test: 184 requests sent during the rollout, 0 non-200 responses
+
+$ curl -s http://localhost:8081/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+2         update to 1.1.0
+3         deploy 1.0.0
+
+
+$ kubectl -n devops-task get pods -o wide
+NAME                          READY   STATUS        RESTARTS   AGE   IP          NODE                       NOMINATED NODE   READINESS GATES
+devops-task-7d4468796-6zsdp   1/1     Running       0          24s   10.42.2.7   k3d-devops-task-agent-0    <none>           <none>
+devops-task-7d4468796-bdhm8   1/1     Running       0          12s   10.42.1.6   k3d-devops-task-agent-1    <none>           <none>
+devops-task-d8f54b7c-bsk6l    1/1     Terminating   0          40s   10.42.0.5   k3d-devops-task-server-0   <none>           <none>
+
+# Done. Full transcript: docs/evidence/k8s-rollout-demo.log

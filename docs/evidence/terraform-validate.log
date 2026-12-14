@@ -1,0 +1,26 @@
+# Terraform static checks (no AWS credentials needed)
+# Generated 2026-12-14T08:57:19Z on Darwin x86_64, Terraform v1.14.8
+
+$ cd terraform/bootstrap && terraform init -backend=false -input=false
+Initializing provider plugins...
+- Using previously-installed hashicorp/aws v6.75.0
+Terraform has been successfully initialized!
+
+$ terraform fmt -check -recursive && echo fmt OK
+fmt OK
+
+$ terraform validate
+Success! The configuration is valid.
+
+
+$ cd terraform && terraform init -backend=false -input=false
+Initializing provider plugins...
+- Using previously-installed hashicorp/aws v6.75.0
+Terraform has been successfully initialized!
+
+$ terraform fmt -check -recursive && echo fmt OK
+fmt OK
+
+$ terraform validate
+Success! The configuration is valid.
+

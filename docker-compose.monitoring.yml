@@ -137,7 +137,10 @@ services:
       - /dev/kmsg
     volumes:
       - /:/rootfs:ro
-      - /var/run:/var/run:ro
+      # Mount the socket itself, not all of /var/run: on Docker Desktop only the
+      # socket path is forwarded into the VM, so a /var/run bind leaves cAdvisor
+      # without the Docker API (it then sees only the root cgroup).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
     deploy:
