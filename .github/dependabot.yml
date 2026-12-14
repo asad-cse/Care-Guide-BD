@@ -1,0 +1,28 @@
+# Keeps pinned versions (Python packages, base image digests, action SHAs,
+# Terraform providers) up to date with small, reviewable PRs.
+version: 2
+updates:
+  # Updates requirements.in / requirements.txt (hash-locked) and the dev tools.
+  - package-ecosystem: pip
+    directory: /app
+    schedule: { interval: weekly }
+    groups:
+      python-deps: { patterns: ["*"] }
+
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: monthly }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
+
+  - package-ecosystem: terraform
+    directories: ["/terraform", "/terraform/bootstrap"]
+    schedule: { interval: monthly }

@@ -1,0 +1,245 @@
+# Continuous Integration - runs on every pull request, and is reused by the CD
+# workflow on main so the exact same gates protect every release.
+#
+#   python-test ─────┐
+#   lint-dockerfile ─┼─► build-and-scan (build image, Trivy: fail on CRITICAL, container smoke test)
+#   lint-shell       │
+#   validate-iac ────┘ (terraform fmt/validate, kubeconform, promtool, amtool, compose config)
+#
+# Third-party actions are pinned to full commit SHAs (tag in the comment);
+# Dependabot keeps them up to date.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Superseded PR runs are cancelled; runs called from CD on main never are.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: devops-task:ci-${{ github.sha }}
+
+jobs:
+  python-test:
+    name: Python lint, test & coverage
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            app/requirements.txt
+            app/requirements-dev.txt
+
+      - name: Install dependencies (runtime deps verified by hash)
+        run: |
+          python -m pip install --require-hashes --no-deps -r requirements.txt
+          python -m pip install -r requirements-dev.txt
+
+      - name: Lint (ruff check + format check)
+        run: |
+          ruff check --output-format=github .
+          ruff format --check .
+
+      - name: Unit tests + coverage
+        env:
+          MIN_COVERAGE: "70"
+        run: |
+          pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html \
+            --cov-fail-under="$MIN_COVERAGE" --junitxml=junit.xml | tee pytest-output.txt
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          {
+            echo "### Test coverage"
+            echo
+            echo '```'
+            sed -n '/coverage:/,/TOTAL/p' pytest-output.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage
+          path: |
+            app/coverage.xml
+            app/htmlcov/
+            app/junit.xml
+          retention-days: 14
+
+  lint-dockerfile:
+    name: Dockerfile lint (hadolint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml
+
+  lint-shell:
+    name: Shell lint (shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck (preinstalled on ubuntu runners)
+        run: |
+          shellcheck --version
+          mapfile -t files < <(git ls-files '*.sh')
+          printf 'checking %s\n' "${files[@]}"
+          shellcheck --severity=style "${files[@]}"
+
+  validate-iac:
+    name: Validate Terraform, Kubernetes & monitoring config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.8
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff terraform
+
+      - name: terraform validate
+        run: |
+          for dir in terraform terraform/bootstrap; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+
+      - name: Kubernetes manifests (kustomize + kubeconform)
+        env:
+          KUBECONFORM_VERSION: v0.8.0
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
+          cp k8s/secret.env.example k8s/secret.env
+          kubectl kustomize k8s/ > rendered.yaml
+          ./kubeconform -strict -summary -kubernetes-version 1.33.0 rendered.yaml
+
+      - name: Prometheus config & alert rules (promtool)
+        run: |
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+
+      - name: Alertmanager config (amtool)
+        run: |
+          docker run --rm -v "$PWD/monitoring/alertmanager:/etc/alertmanager:ro" --entrypoint amtool \
+            prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml
+
+      - name: Grafana dashboards are valid JSON
+        run: for f in monitoring/grafana/dashboards/*.json; do jq empty "$f" && echo "ok $f"; done
+
+      - name: docker compose config
+        run: |
+          cp .env.example .env
+          cp secrets/slack_webhook_url.example secrets/slack_webhook_url
+          docker compose config --quiet && echo "compose config OK"
+
+  build-and-scan:
+    name: Build image, Trivy scan & smoke test
+    needs: [python-test, lint-dockerfile, lint-shell, validate-iac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload Trivy SARIF to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image (linux/amd64, loaded locally)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}
+          build-args: |
+            VERSION=0.0.0-ci
+            REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=ci
+          cache-to: type=gha,scope=ci,mode=max
+
+      - name: Image size
+        run: |
+          docker image inspect "$IMAGE" --format '{{.Size}}' \
+            | awk '{ printf "### Image size: %.2f MB\n", $1/1000/1000 }' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Trivy - fail on CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          version: v0.77.0
+          severity: CRITICAL
+          exit-code: "1"
+          ignore-unfixed: false
+          trivyignores: .trivyignore
+          format: table
+
+      - name: Trivy - full report (HIGH+CRITICAL) as SARIF
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          format: sarif
+          output: trivy-image.sarif
+          skip-setup-trivy: true
+
+      - name: Trivy - IaC misconfiguration report (Dockerfile, k8s, Terraform)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "0" # informational; findings are reviewed in the Security tab
+          skip-setup-trivy: true
+
+      - name: Upload SARIF to GitHub code scanning
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        continue-on-error: true # code scanning is unavailable on some private repos
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      - name: Container smoke test
+        run: |
+          docker run -d --name smoke -p 8080:8080 --read-only --cap-drop ALL "$IMAGE"
+          for _ in $(seq 1 20); do
+            if curl -fsS http://localhost:8080/health; then break; fi
+            sleep 1
+          done
+          echo
+          curl -fsS http://localhost:8080/ | tee root.json
+          jq -e '.message == "Hello from DevOps Task!" and .status == "running" and .version == "0.0.0-ci"' root.json
+          curl -fsS http://localhost:8080/metrics | grep -E '^http_requests_total'
+          test "$(docker inspect -f '{{.Config.User}}' smoke)" = "65532:65532"
+          # The image must not contain pip (removed in the runtime stage).
+          if docker exec smoke python -m pip --version; then echo "pip found in runtime image"; exit 1; fi
+          # Graceful shutdown on SIGTERM must exit 0.
+          docker stop -t 20 smoke
+          test "$(docker inspect -f '{{.State.ExitCode}}' smoke)" = "0"
+          docker logs smoke | tail -n 5

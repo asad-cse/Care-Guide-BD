@@ -1,0 +1,174 @@
+# Continuous Delivery - runs on every push to main.
+#
+#   ci (reused) ─► version ─► build-push (multi-arch, ECR, scan, sign) ─► deploy staging ─► deploy production
+#                                                                           (auto)            (manual approval via
+#                                                                                              GitHub Environment)
+#
+# Authentication to AWS uses GitHub OIDC -> short-lived role credentials.
+# No AWS access keys are stored in GitHub.
+#
+# Required repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   AWS_REGION                e.g. ap-south-1
+#   AWS_ROLE_ARN              output github_actions_role_arn of terraform/bootstrap
+#   ECR_REPOSITORY            devops-task
+#   ENABLE_PRODUCTION_DEPLOY  "true" to run the production job (optional)
+name: CD
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-main
+  cancel-in-progress: false # never interrupt a running deployment
+
+jobs:
+  ci:
+    name: CI gates
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  version:
+    name: Compute version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      short_sha: ${{ steps.v.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        name: MAJOR.MINOR from VERSION file, PATCH = workflow run number
+        run: |
+          base=$(tr -d '[:space:]' < VERSION)
+          [[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "VERSION must be MAJOR.MINOR, got '$base'"; exit 1; }
+          version="${base}.${GITHUB_RUN_NUMBER}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "### Release version: \`${version}\` (commit \`${GITHUB_SHA::7}\`)" >> "$GITHUB_STEP_SUMMARY"
+
+  build-push:
+    name: Build & push multi-arch image
+    needs: [ci, version]
+    # Until the AWS side exists (terraform/bootstrap applied and AWS_ROLE_ARN
+    # set), main still runs every CI gate but skips publishing and deploying
+    # instead of failing on missing credentials.
+    if: vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # push the vX.Y.Z git tag
+      id-token: write   # OIDC token for AWS and for keyless Cosign signing
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image: ${{ steps.meta.outputs.image }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-build-${{ github.run_id }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - name: Image metadata
+        id: meta
+        run: |
+          image="${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Tags: semantic version + full commit SHA + short SHA. No "latest":
+      # ECR tags are immutable, and every deploy references an exact version.
+      - name: Build and push (linux/amd64 + linux/arm64)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ env.VERSION }}
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+            ${{ steps.meta.outputs.image }}:sha-${{ needs.version.outputs.short_sha }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.meta.outputs.created }}
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,scope=release,mode=max
+          provenance: mode=max # SLSA build provenance attestation
+          sbom: true           # SPDX SBOM attached to the image index
+
+      - name: Trivy - scan the pushed image (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+          version: v0.77.0
+          severity: CRITICAL
+          exit-code: "1"
+          trivyignores: .trivyignore
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: Sign image with Cosign (keyless, GitHub OIDC identity)
+        run: cosign sign --yes "${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}"
+
+      - name: Tag the commit
+        run: |
+          git tag "v${VERSION}" "${GITHUB_SHA}"
+          git push origin "v${VERSION}"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Image pushed"
+            echo "- \`${{ steps.meta.outputs.image }}:${VERSION}\`"
+            echo "- digest \`${{ steps.build.outputs.digest }}\`"
+            echo "- platforms: linux/amd64, linux/arm64 - signed with Cosign, SBOM + provenance attached"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-staging:
+    name: Deploy to staging
+    needs: [version, build-push]
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: staging
+      action: deploy
+      image_tag: ${{ needs.version.outputs.version }}
+
+  deploy-production:
+    name: Deploy to production
+    needs: [version, deploy-staging]
+    if: vars.ENABLE_PRODUCTION_DEPLOY == 'true'
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: production
+      action: deploy
+      image_tag: ${{ needs.version.outputs.version }}

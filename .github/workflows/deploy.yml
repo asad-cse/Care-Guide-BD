@@ -1,0 +1,76 @@
+# Deploys an image tag to the EC2 instance of one environment through SSM,
+# verifies it from the outside and rolls back automatically on failure.
+#
+# Called by cd.yml, or run manually (Actions -> Deploy -> Run workflow) to
+# deploy a specific version or to roll back.
+#
+# Rollback happens at two levels:
+#   1. on the instance: deploy.sh smoke-tests /health + version and restarts
+#      the previous tag if the new one is unhealthy;
+#   2. from the pipeline: if the public endpoint check fails afterwards, the
+#      job sends the "rollback" action and fails.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      action:
+        type: string
+        default: deploy
+      image_tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, production]
+        required: true
+      action:
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+      image_tag:
+        description: "Image tag to deploy, e.g. 1.0.42 (ignored for rollback)"
+        type: string
+        default: none
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: ${{ inputs.action }} ${{ inputs.image_tag }} -> ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    # Environment protection rules (e.g. required reviewers on "production")
+    # are enforced here, and the role trust policy only accepts these
+    # environment names.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.deploy.outputs.app_url }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-deploy-${{ inputs.environment }}-${{ github.run_id }}
+
+      - name: Deploy via SSM, smoke test, roll back on failure
+        id: deploy
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          ACTION: ${{ inputs.action }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          PROJECT: devops-task
+        run: ./scripts/ci/ssm_deploy.sh
