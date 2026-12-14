@@ -1,0 +1,35 @@
+# Default-deny for the namespace, then allow only what the app needs:
+#   ingress on :8080 from the ingress controller (kube-system / Traefik) and
+#   from a future "monitoring" namespace (Prometheus scraping).
+# The app makes no outbound calls, so all egress is denied.
+# (k3s enforces NetworkPolicy with its embedded kube-router controller.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: devops-task
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: devops-task-allow-http
+  namespace: devops-task
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: devops-task
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 8080
+          protocol: TCP

@@ -1,0 +1,29 @@
+# Render:  kubectl kustomize k8s/
+# Apply:   kubectl apply -k k8s/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: devops-task
+
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+
+# Secret values are never committed: they are read from the git-ignored
+# k8s/secret.env (template: k8s/secret.env.example). See README
+# "Secrets in Kubernetes" for the production approach (External Secrets).
+secretGenerator:
+  - name: devops-task-secrets
+    envs:
+      - secret.env
+
+images:
+  - name: devops-task
+    newName: devops-task
+    newTag: 1.0.0

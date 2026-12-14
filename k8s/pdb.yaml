@@ -1,0 +1,14 @@
+# Keeps at least one replica running during voluntary disruptions
+# (node drains, cluster upgrades).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: devops-task
+  namespace: devops-task
+  labels:
+    app.kubernetes.io/name: devops-task
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: devops-task

@@ -1,0 +1,16 @@
+# Local cluster: 1 server + 2 agents (so replicas really spread across nodes).
+#   k3d cluster create --config k8s/k3d-cluster.yaml
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: devops-task
+servers: 1
+agents: 2
+ports:
+  # host :8081 -> k3d load balancer :80 -> Traefik ingress controller
+  - port: 8081:80
+    nodeFilters:
+      - loadbalancer
+options:
+  k3s:
+    extraArgs: []

@@ -1,0 +1,17 @@
+# Non-sensitive configuration, injected as environment variables.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: devops-task-config
+  namespace: devops-task
+  labels:
+    app.kubernetes.io/name: devops-task
+data:
+  PORT: "8080"
+  APP_ENV: "k8s-local"
+  LOG_LEVEL: "info"
+  # Keep answering (with 503 on /health) for 5s after SIGTERM so the
+  # endpoint is removed from the Service before the listener closes.
+  SHUTDOWN_DRAIN_DELAY: "5s"
+  SHUTDOWN_TIMEOUT: "20s"
+  ENABLE_ERROR_SIMULATION: "false"

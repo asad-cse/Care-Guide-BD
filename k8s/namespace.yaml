@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-task
+  labels:
+    app.kubernetes.io/part-of: devops-task
+    # Enforce the "restricted" Pod Security Standard for the whole namespace:
+    # the API server rejects pods that run as root, allow privilege
+    # escalation, keep capabilities, etc.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

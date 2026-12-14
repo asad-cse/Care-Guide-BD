@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devops-task
+  namespace: devops-task
+  labels:
+    app.kubernetes.io/name: devops-task
+    app.kubernetes.io/component: api
+spec:
+  replicas: 2                       # HPA takes over from here (min 2, max 5)
+  revisionHistoryLimit: 5           # how far `kubectl rollout undo` can go back
+  minReadySeconds: 5                # a new pod must stay Ready 5s before it counts
+  progressDeadlineSeconds: 120
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: devops-task
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0             # never go below the desired replica count
+      maxSurge: 1                   # add one new pod at a time
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: devops-task
+        app.kubernetes.io/component: api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: devops-task
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30   # > SHUTDOWN_DRAIN_DELAY + SHUTDOWN_TIMEOUT
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # Spread replicas across nodes so one node failure keeps the app up.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: devops-task
+      containers:
+        - name: app
+          image: devops-task:1.0.0          # overridden by kustomization.yaml `images:`
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: devops-task-config
+            - secretRef:
+                name: devops-task-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi          # idle FastAPI/uvicorn worker uses ~45-55 MiB
+            limits:
+              cpu: 250m
+              memory: 192Mi
+          # Startup: give the process up to 30s to come up before liveness
+          # checks begin (uvicorn normally starts in about 1s).
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 15
+          # Readiness: gate traffic. Fails fast (10s) so a draining or broken
+          # pod leaves the Service endpoints quickly.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          # Liveness: restart a hung process. Deliberately more tolerant
+          # (30s) than readiness so a short drain is never mistaken for a hang.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
