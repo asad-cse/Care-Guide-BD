@@ -734,7 +734,7 @@ Rough on-demand prices for **ap-south-1 (Mumbai)**, 730 h/month, low traffic. Ch
 
 > ✏️ *Candidate: adjust this to match exactly how you worked.*
 
-I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed each part and verified what the evidence checklist below marks ✅: unit tests, linters, config validation, the CI pipeline on GitHub, the local observability stack with a real error spike and alert, and the k3d rollout demo. Items marked ⏳ (they need an AWS account) were not run. I can explain every line of this repository.
+I used an AI coding assistant as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed each part and verified what the evidence checklist below marks ✅: unit tests, linters, config validation, the CI pipeline on GitHub, the local observability stack with a real error spike and alert, and the k3d rollout demo. Items marked ⏳ (they need an AWS account) were not run. I can explain every line of this repository.
 
 ---
 
