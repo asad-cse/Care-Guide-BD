@@ -7,7 +7,7 @@ Every image here was captured from a real run on 2026-12-14 (times in UTC). Term
 | 1. Application | [unit-tests.png](unit-tests.png) | `ruff` clean; `pytest`: 20 passed, 91 % coverage |
 | 1. Application | [app-endpoints.png](app-endpoints.png) | `/` JSON, `/health` (with `x-request-id`), Prometheus metrics (requests, errors, latency histogram, `app_build_info`), JSON log lines |
 | 1. Containerization | [docker-compose-ps.png](docker-compose-ps.png) | App and all monitoring services up and healthy, image size, container running as UID 65532 |
-| 2. CI/CD | [github-ci-pr.png](github-ci-pr.png) | CI on pull request #2: tests, hadolint, shellcheck, IaC validation, build, Trivy and smoke test all green |
+| 2. CI/CD | [github-ci-pr.png](github-ci-pr.png) | CI on pull request #1: tests, hadolint, shellcheck, IaC validation, build, Trivy and smoke test all green |
 | 2. CI/CD | [github-cd-main.png](github-cd-main.png) | CD on `main`: CI gates and version green; build-push and deploy skipped (no AWS account connected) |
 | 3. Terraform | [terraform-validate.png](terraform-validate.png) | `init -backend=false`, `fmt -check`, `validate` for the bootstrap and environment stacks |
 | 4. Kubernetes | [k8s-cluster.png](k8s-cluster.png) | k3d nodes; Deployment (2 replicas), Service, Ingress, HPA, PDB, NetworkPolicies; non-root read-only securityContext |
