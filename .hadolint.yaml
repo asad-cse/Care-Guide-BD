@@ -1,0 +1,2 @@
+# hadolint configuration - any warning fails the build.
+failure-threshold: warning

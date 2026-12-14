@@ -1,0 +1,68 @@
+# Application service for local development.
+#
+#   docker compose up -d --build            # app only (if COMPOSE_FILE is not set)
+#   cp .env.example .env && docker compose up -d --build
+#                                            # app + full observability stack,
+#                                            # because .env sets COMPOSE_FILE
+#
+# The observability stack lives in docker-compose.monitoring.yml and joins the
+# "monitoring" network declared here.
+name: devops-task
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${APP_VERSION:-1.0.0-local}
+    image: devops-task:${APP_VERSION:-1.0.0-local}
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Exposes GET /simulate/error so the error-rate panels and alerts can be
+      # demonstrated locally. Never enabled in staging/production.
+      ENABLE_ERROR_SIMULATION: ${ENABLE_ERROR_SIMULATION:-true}
+      SHUTDOWN_DRAIN_DELAY: 2s
+      SHUTDOWN_TIMEOUT: 15s
+      APP_API_KEY: ${APP_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-m", "devops_task.healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    stop_grace_period: 30s          # > SHUTDOWN_DRAIN_DELAY + SHUTDOWN_TIMEOUT
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+        reservations:
+          cpus: "0.10"
+          memory: 32M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - frontend
+      - monitoring
+
+networks:
+  # Normal bridge network: the only one with a route to the host, used for
+  # published ports (app :8080, Grafana :3000).
+  frontend: {}
+  # Internal network: no published ports, no outbound internet. Prometheus,
+  # Loki, Alloy, Node Exporter, cAdvisor and Alertmanager only live here.
+  monitoring:
+    internal: true

@@ -1,0 +1,9 @@
+# Allow-list: the build context only needs the app package and the locked
+# requirements. Everything else (git history, Terraform state, secrets,
+# monitoring config, docs, k8s manifests, tests ...) is excluded so it can
+# never leak into an image and unrelated changes do not invalidate the cache.
+*
+!app/requirements.txt
+!app/devops_task/
+**/__pycache__
+**/*.pyc

@@ -1,0 +1,6 @@
+# Accepted vulnerabilities (one CVE per line) with a justification and an
+# expiry/review date. Empty on purpose: findings are fixed by bumping the
+# pinned base image digest or the locked Python packages instead.
+#
+# Example:
+# CVE-2099-12345 exp:2027-01-31  # not reachable: we do not use package X; fix pending upstream
