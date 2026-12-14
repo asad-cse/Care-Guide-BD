@@ -2,7 +2,7 @@
 
 This repository takes a small Python (FastAPI) web service through containerization, CI/CD with security gates, AWS infrastructure as code, a Kubernetes deployment, a full metrics and logging stack, and host automation.
 
-> **Status of evidence:** everything marked **📸 TODO** (image size, screenshots, `terraform apply` logs, the Kubernetes rollout transcript, CI run links) has to be captured from a real run. The commands that produce each item are listed next to it. Nothing in this README is invented output.
+> **Status of evidence:** every output, screenshot and number in this README comes from a real run. The [evidence checklist](#evidence-checklist) at the end says which items were captured and where. The only items not run are those that need an AWS account (`terraform plan`/`apply` and the deploy jobs of the CD pipeline). Nothing in this README is invented output.
 
 ---
 
@@ -366,7 +366,7 @@ cd bootstrap && terraform destroy   # bucket has prevent_destroy; empty and remo
 
 Or use `make tf-plan TF_ENV=staging` and `make tf-apply TF_ENV=staging`.
 
-**Evidence: 📸 TODO.** Add the `terraform plan` output and a screenshot or log of a successful `apply` (plus `curl $(terraform output -raw app_url)`) to `docs/evidence/`. Then destroy the resources.
+**Evidence:** [`docs/evidence/terraform-validate.log`](docs/evidence/terraform-validate.log) contains `terraform init -backend=false`, `fmt -check` and `validate` for both stacks (all pass). `terraform plan` and `apply` were **not** run for this submission: both need AWS credentials, because even `plan` reads the live account. With an account configured, the commands above produce them; save the output to `docs/evidence/` and destroy the resources afterwards.
 
 ---
 
@@ -420,7 +420,52 @@ kubectl -n devops-task rollout status deployment/devops-task
 curl -s localhost:8081/          # "version":"1.0.0"
 ```
 
-**Output: 📸 TODO.** Paste the relevant part of `docs/evidence/k8s-rollout-demo.log` here, including the line `load test: N requests sent during the rollout, 0 non-200 responses`.
+**Output** (real run on k3d v5.9.0 / k3s v1.35, 2026-12-14). Excerpt from [`docs/evidence/k8s-rollout-demo.log`](docs/evidence/k8s-rollout-demo.log): repeated `Waiting for ...` lines and the `annotate` commands are trimmed. A curl loop hit the Ingress every 100 ms during both the update and the rollback, and **no request failed**. The per-request status codes are in [`rollout-status-codes.txt`](docs/evidence/rollout-status-codes.txt) and [`rollback-status-codes.txt`](docs/evidence/rollback-status-codes.txt). After `rollout undo`, revision 1 becomes revision 3 and keeps its original change-cause, `deploy 1.0.0`.
+
+```text
+# 4. Zero-downtime rolling update 1.0.0 -> 1.1.0 (load loop running)
+
+$ kubectl -n devops-task set image deployment/devops-task app=devops-task:1.1.0
+deployment.apps/devops-task image updated
+
+
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+
+# load test: 172 requests sent during the rollout, 0 non-200 responses
+
+$ curl -s http://localhost:8081/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.1.0"}
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+1         deploy 1.0.0
+2         update to 1.1.0
+
+
+# 5. Roll back to the previous revision with kubectl rollout undo (load loop running)
+
+$ kubectl -n devops-task rollout undo deployment/devops-task
+deployment.apps/devops-task rolled back
+
+$ kubectl -n devops-task rollout status deployment/devops-task --timeout=180s
+Waiting for deployment "devops-task" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-task" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-task" successfully rolled out
+
+# load test: 184 requests sent during the rollout, 0 non-200 responses
+
+$ curl -s http://localhost:8081/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
+$ kubectl -n devops-task rollout history deployment/devops-task
+deployment.apps/devops-task 
+REVISION  CHANGE-CAUSE
+2         update to 1.1.0
+3         deploy 1.0.0
+```
 
 Why it is zero-downtime: `maxUnavailable: 0` means old pods are only removed once a new pod has been Ready for `minReadySeconds`. On SIGTERM the old pod reports 503 on `/health` and keeps serving for `SHUTDOWN_DRAIN_DELAY` (5 s) while kube-proxy and Traefik remove its endpoint, then finishes in-flight requests.
 
@@ -477,10 +522,10 @@ Data sources ([`datasources.yml`](monitoring/grafana/provisioning/datasources/da
 | Dashboard | Panels |
 |-----------|--------|
 | **Application** (`application.json`) | request rate, 5xx ratio, p95 latency, healthy instances; request rate by route/status; error-rate time series with the 5 % threshold drawn; **p50/p95/p99** latency; errors by route; **Loki log volume by level** (same time axis) + **error/warning logs panel** next to the metrics + all app logs. A `route` variable filters everything |
-| **Host** (`host.json`) | CPU %, memory %, root disk %, load per core; CPU by mode; memory breakdown; load average; swap; **filesystem usage per mount**; disk I/O; **network rx/tx** and errors |
+| **Host** (`host.json`) | CPU %, memory %, disk % of the fullest real filesystem, load per core; CPU by mode; memory breakdown; load average; swap; **filesystem usage per mount**; disk I/O; **network rx/tx** and errors |
 | **Containers** (`containers.json`) | **CPU per container**, CPU vs. CPU limit; **memory working set per container**; **memory usage relative to the configured limit** (bar gauge + time series with the 90 % line); OOM events; network rx/tx per container; container logs |
 
-**Screenshots: 📸 TODO.** After `docker compose up -d --build && make traffic`, save `docs/screenshots/application.png`, `host.png` and `containers.png`:
+**Screenshots** (local `docker compose` stack on Docker Desktop, 2026-12-14, times UTC). The Application dashboard covers a 10-minute run: about 16 req/s, then a 3-minute window where ~25 % of requests hit `/simulate/error`, then recovery. The 5xx ratio, the `Errors by route` panel and the red `error` bars in the Loki log-volume panel rise together, and the error log lines appear beside them. The Host and Containers dashboards were captured during a second, shorter run. Regenerate them with `docker compose up -d --build && make traffic`.
 
 ![Application dashboard](docs/screenshots/application.png)
 ![Host dashboard](docs/screenshots/host.png)
@@ -515,7 +560,7 @@ Alertmanager groups by `alertname` and `severity`, repeats critical alerts every
 | Container | Mounts / privileges | Why |
 |-----------|--------------------|-----|
 | Node Exporter | `/proc:/host/proc:ro`, `/sys:/host/sys:ro`, `/:/rootfs:ro`, `pid: host` | reads the **host's** CPU, memory, load and filesystem statistics instead of the container's. All read-only. `pid: host` makes process and load figures reflect the host. It stays on the internal network instead of `network_mode: host`, so it publishes nothing; the trade-off is that network counters show the container's interface (documented) |
-| cAdvisor | `privileged: true`, `/dev/kmsg`, `/:/rootfs:ro`, `/var/run:ro`, `/sys:ro`, `/var/lib/docker:ro` | needs every container's cgroup files (`/sys/fs/cgroup`), Docker's state (`/var/lib/docker`, `/var/run/docker.sock`) and kernel OOM messages (`/dev/kmsg`). With cgroup v2 it fails to read some stats without privileges. Mitigations: read-only mounts, internal network, `--enable_metrics` limited to cpu/memory/network/oom |
+| cAdvisor | `privileged: true`, `/dev/kmsg`, `/:/rootfs:ro`, `/var/run/docker.sock:ro`, `/sys:ro`, `/var/lib/docker:ro` | needs every container's cgroup files (`/sys/fs/cgroup`), Docker's state (`/var/lib/docker`, `/var/run/docker.sock`) and kernel OOM messages (`/dev/kmsg`). With cgroup v2 it fails to read some stats without privileges. Mitigations: read-only mounts, internal network, `--enable_metrics` limited to cpu/memory/network/oom |
 | Alloy | `/var/run/docker.sock:ro`, runs as root | Docker discovery and log tailing go through the Docker API. `:ro` does **not** make the API read-only: socket access is effectively root on the host. Accepted for a single dev host; see improvements (socket proxy) |
 
 ### Walkthrough: "An error spike appears on the Application dashboard. How do you find the cause?"
@@ -527,6 +572,8 @@ Alertmanager groups by `alertname` and `severity`, repeats critical alerts every
 5. **Check alert history.** Grafana → Alerting shows when `AppHighErrorRate` started firing, which helps build the timeline for the post-mortem.
 
 Try it locally: `make traffic` creates exactly such a spike (60 × HTTP 500 on `/simulate/error`).
+
+**Recorded run:** [`docs/evidence/alert-app-high-error-rate.log`](docs/evidence/alert-app-high-error-rate.log) shows the spike from the screenshot above end to end. `AppHighErrorRate` went *pending* at 08:56:15 when the 5-minute error ratio crossed 5 %, was *firing* at 09:01:15 after the `for: 5m` window (ratio 9.5 %), and resolved at 09:02:15. Alertmanager routed it to the `slack-critical` receiver. Locally the delivery fails because the webhook file still holds the example placeholder.
 
 ---
 
@@ -658,7 +705,7 @@ Rough on-demand prices for **ap-south-1 (Mumbai)**, 730 h/month, low traffic. Ch
 
 > ✏️ *Candidate: adjust this to match exactly how you worked.*
 
-I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed each part and verified what the evidence checklist below marks ✅ (unit tests, linters, `terraform validate`, config validation, the CI pipeline on GitHub); the items still marked 📸 TODO are not yet run. I can explain every line of this repository.
+I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up current tool and image versions, and review configurations for mistakes. Every design decision was mine to accept or change. I reviewed each part and verified what the evidence checklist below marks ✅: unit tests, linters, config validation, the CI pipeline on GitHub, the local observability stack with a real error spike and alert, and the k3d rollout demo. Items marked ⏳ (they need an AWS account) were not run. I can explain every line of this repository.
 
 ---
 
@@ -668,9 +715,11 @@ I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up
 |------|-------|--------|
 | Final image size | section 4 | ✅ 24.77 MB (CI run 49235976057) |
 | CI run on a PR, CD run on main | [Actions tab](https://github.com/asad-cse/Care-Guide-BD/actions) | ✅ CD on main green (all CI gates; publish/deploy skipped until AWS is configured). 📸 TODO: CI on a feature-branch PR |
-| `terraform plan` + `apply` output | `docs/evidence/` | 📸 TODO |
-| k8s rollout/rollback transcript | `docs/evidence/k8s-rollout-demo.log` | 📸 TODO (`make k8s-demo`) |
-| 3 dashboard screenshots | `docs/screenshots/` | 📸 TODO |
+| Terraform `fmt` / `validate` (both stacks) | [`docs/evidence/terraform-validate.log`](docs/evidence/terraform-validate.log) | ✅ |
+| `terraform plan` + `apply` output | `docs/evidence/` | ⏳ not run: needs an AWS account |
+| Error spike → `AppHighErrorRate` firing → Alertmanager | [`docs/evidence/alert-app-high-error-rate.log`](docs/evidence/alert-app-high-error-rate.log) | ✅ |
+| k8s rollout/rollback transcript | [`docs/evidence/k8s-rollout-demo.log`](docs/evidence/k8s-rollout-demo.log) | ✅ 0 failed requests in 172 (update) + 184 (rollback) |
+| 3 dashboard screenshots | [`docs/screenshots/`](docs/screenshots/) | ✅ |
 | Unit tests + coverage | `make test` | ✅ 20 tests, 91 % locally |
 | ruff / hadolint / shellcheck | `make lint` | ✅ clean locally |
 | `terraform validate` (both stacks) | — | ✅ locally |
