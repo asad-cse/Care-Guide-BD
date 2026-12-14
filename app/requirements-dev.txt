@@ -1,0 +1,8 @@
+# Test and lint tooling (never shipped in the image). Install after the
+# hash-locked runtime requirements:
+#   pip install --require-hashes -r requirements.txt
+#   pip install -r requirements-dev.txt
+pytest==9.2.0
+pytest-cov==7.1.0
+httpx2==2.18.1
+ruff==0.17.7
