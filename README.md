@@ -270,7 +270,7 @@ One detail: after a graceful stop uvicorn re-raises the signal for the *previous
 | Layer efficiency | `requirements.txt` copied and installed before the source → the dependency layer is cached until the lock file changes; BuildKit cache mount for pip; bytecode pre-compiled (`compileall`) so the read-only filesystem never needs `.pyc` writes |
 | Multi-arch | only binary wheels (`--only-binary=:all:`): pydantic-core etc. ship musllinux wheels for amd64 and arm64, so nothing is compiled, even under QEMU |
 
-**Final image size: 67.8 MB uncompressed** (`docker images`, linux/amd64), **~24 MB compressed**, which is what a registry stores and a node pulls (`docker save | gzip`). The CI job prints both in its step summary. It measures the `docker save` archive, so its uncompressed figure (~71 MB) includes a few MB of tar overhead. Layers: Alpine + CPython runtime ~46 MB, the dependency venv 17.8 MB, the app code 47 kB. The dependencies are installed as wheels into a pip-less venv.
+**Final image size: 67.8 MB uncompressed** (`docker images`, linux/amd64), **~24 MB compressed**, which is what a registry stores and a node pulls (`docker save | gzip`). The CI job prints both in its step summary. It measures the unpacked size with `du` inside the image (~70 MB, because `du` counts whole disk blocks) and the compressed size with `docker save | gzip`. Layers: Alpine + CPython runtime ~46 MB, the dependency venv 17.8 MB, the app code 47 kB. The dependencies are installed as wheels into a pip-less venv.
 
 ![App endpoints, metrics and JSON logs](docs/screenshots/app-endpoints.png)
 
