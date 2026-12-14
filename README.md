@@ -24,6 +24,8 @@ This repository takes a small Python (FastAPI) web service through containerizat
 14. [What I would improve with more time](#14-what-i-would-improve-with-more-time)
 15. [Use of AI tools](#15-use-of-ai-tools)
 
+**Screenshots of every step:** [`docs/screenshots/`](docs/screenshots/README.md) (CI/CD runs, tests, containers, Kubernetes rollout, dashboards, alerting, logs, health script).
+
 ---
 
 ## 1. Repository layout
@@ -112,6 +114,8 @@ make run                   # run the app without Docker on :8080
 ```
 
 Measured locally: **20 tests pass**, coverage **91 %** (statements + branches). CI fails below 70 %.
+
+![pytest and ruff output](docs/screenshots/unit-tests.png)
 
 ---
 
@@ -266,11 +270,15 @@ One detail: after a graceful stop uvicorn re-raises the signal for the *previous
 | Layer efficiency | `requirements.txt` copied and installed before the source → the dependency layer is cached until the lock file changes; BuildKit cache mount for pip; bytecode pre-compiled (`compileall`) so the read-only filesystem never needs `.pyc` writes |
 | Multi-arch | only binary wheels (`--only-binary=:all:`): pydantic-core etc. ship musllinux wheels for amd64 and arm64, so nothing is compiled, even under QEMU |
 
-**Final image size: 24.77 MB** (linux/amd64, measured by the CI `Build image, Trivy scan & smoke test` job, [run 49235976057](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057); `make build` prints the same figure locally). Alpine + the CPython runtime account for most of it; the app's dependencies are installed as wheels into a pip-less venv.
+**Final image size: 67.8 MB uncompressed** (`docker images`, linux/amd64), **~24 MB compressed**, which is what a registry stores and a node pulls (`docker save | gzip`). The CI job prints both in its step summary. It measures the `docker save` archive, so its uncompressed figure (~71 MB) includes a few MB of tar overhead. Layers: Alpine + CPython runtime ~46 MB, the dependency venv 17.8 MB, the app code 47 kB. The dependencies are installed as wheels into a pip-less venv.
+
+![App endpoints, metrics and JSON logs](docs/screenshots/app-endpoints.png)
 
 ### docker-compose.yml
 
 Port `8080:8080`, `healthcheck` (same built-in command), `restart: unless-stopped`, CPU/memory `limits` and `reservations`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, log rotation (`max-size 10m × 3`), `stop_grace_period: 30s` (longer than drain + shutdown timeout).
+
+![docker compose ps and image size](docs/screenshots/docker-compose-ps.png)
 
 ---
 
@@ -315,7 +323,13 @@ The IAM role's trust policy only accepts tokens whose `sub` is `repo:<owner>/<re
 
 Optional hardening: protect `main` (require PR + passing `CI` checks), and enable Dependabot alerts and secret scanning.
 
-**Evidence: 📸 TODO.** Link a green `CI` run on a PR and a green `CD` run (build → staging deploy), or add screenshots to `docs/evidence/`.
+**Evidence:**
+
+* The CI run on a pull request ([PR #2](https://github.com/asad-cse/Care-Guide-BD/pull/2), [run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49251928871)) passed all gates: tests and coverage, hadolint, shellcheck, IaC validation, image build, the Trivy scan and the container smoke test.
+* The CD run on `main` ([run](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057)) re-ran the same gates and computed the version. Build-push and deploy were **skipped** because no AWS account is connected (`AWS_ROLE_ARN` unset), so no image was published or deployed.
+
+![CI on a pull request](docs/screenshots/github-ci-pr.png)
+![CD on main](docs/screenshots/github-cd-main.png)
 
 ---
 
@@ -367,6 +381,8 @@ cd bootstrap && terraform destroy   # bucket has prevent_destroy; empty and remo
 Or use `make tf-plan TF_ENV=staging` and `make tf-apply TF_ENV=staging`.
 
 **Evidence:** [`docs/evidence/terraform-validate.log`](docs/evidence/terraform-validate.log) contains `terraform init -backend=false`, `fmt -check` and `validate` for both stacks (all pass). `terraform plan` and `apply` were **not** run for this submission: both need AWS credentials, because even `plan` reads the live account. With an account configured, the commands above produce them; save the output to `docs/evidence/` and destroy the resources afterwards.
+
+![terraform validate](docs/screenshots/terraform-validate.png)
 
 ---
 
@@ -468,6 +484,9 @@ REVISION  CHANGE-CAUSE
 ```
 
 Why it is zero-downtime: `maxUnavailable: 0` means old pods are only removed once a new pod has been Ready for `minReadySeconds`. On SIGTERM the old pod reports 503 on `/health` and keeps serving for `SHUTDOWN_DRAIN_DELAY` (5 s) while kube-proxy and Traefik remove its endpoint, then finishes in-flight requests.
+
+![k3d cluster state](docs/screenshots/k8s-cluster.png)
+![Rolling update and rollback under load](docs/screenshots/k8s-rollout-rollback.png)
 
 ### How this would change for production on EKS
 
@@ -575,6 +594,12 @@ Try it locally: `make traffic` creates exactly such a spike (60 × HTTP 500 on `
 
 **Recorded run:** [`docs/evidence/alert-app-high-error-rate.log`](docs/evidence/alert-app-high-error-rate.log) shows the spike from the screenshot above end to end. `AppHighErrorRate` went *pending* at 08:56:15 when the 5-minute error ratio crossed 5 %, was *firing* at 09:01:15 after the `for: 5m` window (ratio 9.5 %), and resolved at 09:02:15. Alertmanager routed it to the `slack-critical` receiver. Locally the delivery fails because the webhook file still holds the example placeholder.
 
+A second, longer spike (30 % errors for 8 minutes) was captured while the alert was firing. The screenshots show the alert in Grafana, the same alert in Alertmanager with its route, and the matching error lines in Loki:
+
+![AppHighErrorRate firing in Grafana](docs/screenshots/grafana-alert-firing.png)
+![Alertmanager active alert and routing tree](docs/screenshots/alertmanager-firing.png)
+![Loki: error logs during the spike](docs/screenshots/grafana-loki-error-logs.png)
+
 ---
 
 ## 9. Step 6: Linux automation (`system_health.sh`)
@@ -618,13 +643,17 @@ journalctl -u system-health.service
 */5 * * * * root /usr/local/bin/system_health.sh --quiet --log-file /var/log/system-health/health_log.txt
 ```
 
+Real run inside `ubuntu:24.04` (`make health`). It shows exit codes 0 (healthy), 1 (warning) and 2 (critical), the JSON output and the log file:
+
+![system_health.sh output](docs/screenshots/system-health.png)
+
 ---
 
 ## 10. Design decisions
 
 | Decision | Choice | Trade-off / reasoning |
 |----------|--------|----------------------|
-| Language / framework | **Python + FastAPI** on uvicorn | small, readable code; async ASGI stack; widely used for APIs. Compared with Go the image is bigger (~25 MB measured vs ~10 MB) and memory use is higher (~50 MB per worker), which is acceptable for this service |
+| Language / framework | **Python + FastAPI** on uvicorn | small, readable code; async ASGI stack; widely used for APIs. Compared with Go the image is bigger (67.8 MB uncompressed / ~24 MB compressed, against roughly 10–15 MB for a static Go binary) and memory use is higher (~50 MB per worker), which is acceptable for this service |
 | Runtime image | **python:3.13-alpine** over distroless/python and Debian slim | Alpine is the smallest official CPython image and has musllinux wheels for every dependency. `distroless/python3` pins an older Python and makes venv paths fragile; `slim` is ~2× larger. Hardening on top: pip removed, non-root UID, read-only filesystem. Trade-off: Alpine still contains a shell (useful for debugging, but attack surface) |
 | Workers | **1 uvicorn worker per container** | Prometheus counters stay simple (no multiprocess mode), memory is predictable, and scaling is done by replicas/HPA, which Kubernetes and the load balancer handle better than in-container process managers |
 | Dependencies | `requirements.in` → `requirements.txt` **with hashes** (`uv pip compile`) | reproducible builds; a tampered or re-uploaded wheel fails the build |
@@ -713,13 +742,14 @@ I used an AI assistant (Claude) as a pair-programmer: to scaffold files, look up
 
 | Item | Where | Status |
 |------|-------|--------|
-| Final image size | section 4 | ✅ 24.77 MB (CI run 49235976057) |
-| CI run on a PR, CD run on main | [Actions tab](https://github.com/asad-cse/Care-Guide-BD/actions) | ✅ CD on main green (all CI gates; publish/deploy skipped until AWS is configured). 📸 TODO: CI on a feature-branch PR |
+| Final image size | section 4 | ✅ 67.8 MB uncompressed / ~24 MB compressed |
+| CI run on a PR, CD run on main | [PR #2 CI](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49251928871), [CD on main](https://github.com/asad-cse/Care-Guide-BD/actions/runs/49235976057) | ✅ all CI gates green; CD publish/deploy skipped (no AWS account) |
+| Screenshots of every step | [`docs/screenshots/`](docs/screenshots/README.md) | ✅ |
 | Terraform `fmt` / `validate` (both stacks) | [`docs/evidence/terraform-validate.log`](docs/evidence/terraform-validate.log) | ✅ |
 | `terraform plan` + `apply` output | `docs/evidence/` | ⏳ not run: needs an AWS account |
 | Error spike → `AppHighErrorRate` firing → Alertmanager | [`docs/evidence/alert-app-high-error-rate.log`](docs/evidence/alert-app-high-error-rate.log) | ✅ |
 | k8s rollout/rollback transcript | [`docs/evidence/k8s-rollout-demo.log`](docs/evidence/k8s-rollout-demo.log) | ✅ 0 failed requests in 172 (update) + 184 (rollback) |
 | 3 dashboard screenshots | [`docs/screenshots/`](docs/screenshots/) | ✅ |
 | Unit tests + coverage | `make test` | ✅ 20 tests, 91 % locally |
-| ruff / hadolint / shellcheck | `make lint` | ✅ clean locally |
+| ruff / hadolint / shellcheck | `make lint`, CI | ✅ clean locally and in CI |
 | `terraform validate` (both stacks) | — | ✅ locally |
