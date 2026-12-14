@@ -1,0 +1,191 @@
+# Observability stack: Prometheus, Alertmanager, Loki, Grafana Alloy,
+# Node Exporter, cAdvisor and Grafana.
+#
+# Used together with docker-compose.yml (COMPOSE_FILE in .env does this for you):
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+#
+# Exposure: only Grafana publishes a port, bound to 127.0.0.1. Everything else
+# talks over the internal "monitoring" network.
+# All images are pinned to an exact version.
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  prometheus:
+    <<: *common
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Retention: 15 days of history OR 5 GB on disk, whichever comes first.
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-15d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-5GB}
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+    networks: [monitoring]
+
+  alertmanager:
+    <<: *common
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    # Slack incoming-webhook URL is a secret: read from a git-ignored file and
+    # mounted at /run/secrets/slack_webhook_url (see secrets/README.md).
+    secrets:
+      - slack_webhook_url
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+    networks: [monitoring]
+
+  loki:
+    <<: *common
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    volumes:
+      - ./monitoring/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki
+    # No healthcheck: the Loki image is distroless (no shell/wget). Readiness
+    # is visible via its /ready endpoint and the "up{job=\"loki\"}" metric.
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+    networks: [monitoring]
+
+  alloy:
+    <<: *common
+    image: grafana/alloy:v1.22.1
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    # The image runs as uid 473 by default; reading the Docker socket needs
+    # root (or the host's docker group, whose GID differs per host).
+    user: "0:0"
+    environment:
+      ENVIRONMENT: ${APP_ENV:-local}
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Docker service discovery + log tailing. NOTE: ":ro" stops writes to the
+      # socket file, not API calls - see README "Security Considerations".
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on:
+      - loki
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    networks: [monitoring]
+
+  node-exporter:
+    <<: *common
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+|var/lib/containers/.+)($$|/)
+    # Host PID namespace so per-process / load figures reflect the host.
+    pid: host
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+    networks: [monitoring]
+
+  cadvisor:
+    <<: *common
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      # Only the metric families the dashboards/alerts use -> low cardinality.
+      - --enable_metrics=cpu,memory,network,oom_event
+      # Keep only the compose service/project labels instead of every label
+      # and environment variable of every container.
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project
+    # cAdvisor reads cgroup files and the Docker state directory of the host.
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    networks: [monitoring]
+
+  grafana:
+    <<: *common
+    image: grafana/grafana:12.4.17
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      # Credentials come from .env (git-ignored). Compose refuses to start if
+      # they are missing instead of silently falling back to admin/admin.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?set GRAFANA_ADMIN_USER in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/application.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_started
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+    networks: [frontend, monitoring]
+
+secrets:
+  slack_webhook_url:
+    file: ./secrets/slack_webhook_url
+
+volumes:
+  prometheus-data: {}
+  alertmanager-data: {}
+  loki-data: {}
+  alloy-data: {}
+  grafana-data: {}

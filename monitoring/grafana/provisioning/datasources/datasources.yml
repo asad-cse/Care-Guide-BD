@@ -1,0 +1,48 @@
+# Data sources are provisioned from this file at startup (no UI clicks).
+# Fixed UIDs let the dashboard JSON reference them reliably.
+apiVersion: 1
+
+deleteDatasources:
+  - name: Prometheus
+    orgId: 1
+  - name: Loki
+    orgId: 1
+  - name: Alertmanager
+    orgId: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      # Turn the request_id in a log line into a clickable filter.
+      derivedFields:
+        - name: request_id
+          matcherRegex: '"request_id":"([a-zA-Z0-9-]+)"'
+          url: '{service="app"} | request_id="$${__value.raw}"'
+          datasourceUid: loki
+
+  - name: Alertmanager
+    uid: alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://alertmanager:9093
+    editable: false
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false

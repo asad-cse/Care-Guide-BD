@@ -1,0 +1,138 @@
+# Alerting and recording rules.
+#
+# Severity convention:
+#   critical -> user-facing impact now, page someone
+#   warning  -> needs attention during working hours, no page
+#
+# The reasoning behind every threshold and `for` duration is documented in
+# README.md ("Alerting rules and thresholds").
+
+groups:
+  - name: app.recording
+    rules:
+      - record: app:http_requests:rate5m
+        expr: sum(rate(http_requests_total[5m]))
+      - record: app:http_request_errors:rate5m
+        expr: sum(rate(http_request_errors_total[5m]))
+      - record: app:http_request_error_ratio:rate5m
+        expr: app:http_request_errors:rate5m / app:http_requests:rate5m
+
+  - name: app.alerts
+    rules:
+      - alert: AppInstanceDown
+        expr: up{job="app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "App instance {{ $labels.instance }} is down"
+          description: "Prometheus has not been able to scrape {{ $labels.instance }} for more than 1 minute."
+          runbook: "docker compose ps app; docker compose logs --tail=100 app"
+
+      - alert: AppAllInstancesDown
+        expr: absent(up{job="app"} == 1)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No healthy app instance is being scraped"
+          description: "Either every replica is down or service discovery returns nothing."
+
+      - alert: AppHighErrorRate
+        # More than 5% of requests fail with 5xx, but only when there is
+        # meaningful traffic (> 0.1 req/s), so 1 failed request out of 2 at
+        # 3 a.m. does not page anybody.
+        expr: |
+          app:http_request_error_ratio:rate5m > 0.05
+          and on() app:http_requests:rate5m > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate: {{ $value | humanizePercentage }}"
+          description: "More than 5% of requests returned 5xx over the last 5 minutes."
+          dashboard: "Application dashboard -> 'Error rate' and 'Error logs' panels"
+
+      - alert: AppHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 0.5
+          and on() app:http_requests:rate5m > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency is {{ $value | humanizeDuration }}"
+          description: "95th percentile latency has been above 500ms for 10 minutes."
+
+  - name: host.alerts
+    rules:
+      - alert: HostDiskUsageHigh
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}
+             / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}) * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full"
+          description: "Filesystem usage above 80% for 10 minutes on {{ $labels.instance }}."
+
+      - alert: HostDiskUsageCritical
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}
+             / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs"}) * 100 > 90
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full"
+          description: "Filesystem usage above 90% - writes (logs, Docker layers, TSDB) will start failing soon."
+
+      - alert: HostHighCpuUsage
+        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU usage is {{ $value | printf \"%.0f\" }}%"
+          description: "CPU usage has stayed above 90% for 15 minutes."
+
+      - alert: HostHighMemoryUsage
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory usage is {{ $value | printf \"%.0f\" }}%"
+
+  - name: container.alerts
+    rules:
+      - alert: ContainerMemoryNearLimit
+        # Only containers that actually have a limit (limit > 0).
+        expr: |
+          (container_memory_working_set_bytes{name!=""}
+            / (container_spec_memory_limit_bytes{name!=""} > 0)) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} uses {{ $value | printf \"%.0f\" }}% of its memory limit"
+          description: "Working-set memory above 90% of the limit for 5 minutes - an OOM kill is likely."
+
+      - alert: ContainerOOMKilled
+        expr: increase(container_oom_events_total{name!=""}[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} was OOM-killed"
+
+  - name: monitoring.alerts
+    rules:
+      - alert: MonitoringTargetDown
+        expr: up{job!="app"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Monitoring target {{ $labels.job }} ({{ $labels.instance }}) is down"

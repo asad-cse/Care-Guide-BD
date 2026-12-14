@@ -1,0 +1,120 @@
+// Grafana Alloy: collects stdout/stderr of every container through Docker
+// service discovery, parses the app's JSON logs and ships everything to Loki.
+//
+// Label policy (indexed, must stay low-cardinality):
+//   service      compose service name   (~8 values)
+//   container    container name         (~8 values)
+//   stream       stdout | stderr
+//   level        debug|info|warn|error  (4 values)
+//   environment  added by loki.write    (1 value per stack)
+//
+// High-cardinality / unbounded fields (route, method, status, request_id) are
+// stored as structured metadata: filterable in LogQL, but not indexed, so they
+// do not create new streams. The raw URL path stays in the log line itself.
+
+logging {
+  level  = "info"
+  format = "logfmt"
+}
+
+// ---------------------------------------------------------------- discovery
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+}
+
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+// ------------------------------------------------------------- log sources
+loki.source.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  targets          = discovery.docker.containers.targets
+  relabel_rules    = discovery.relabel.containers.rules
+  refresh_interval = "10s"
+  forward_to       = [loki.process.containers.receiver]
+}
+
+// -------------------------------------------------------------- processing
+loki.process "containers" {
+  forward_to = [loki.write.default.receiver]
+
+  // 1) Application: structured JSON logs.
+  stage.match {
+    selector = "{service=\"app\"}"
+
+    stage.json {
+      expressions = {
+        level      = "level",
+        time       = "time",
+        route      = "route",
+        method     = "method",
+        status     = "status",
+        request_id = "request_id",
+      }
+    }
+
+    // Use the timestamp the app wrote, not the time Alloy read the line.
+    stage.timestamp {
+      source = "time"
+      format = "RFC3339Nano"
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+
+    stage.structured_metadata {
+      values = {
+        route      = "",
+        method     = "",
+        status     = "",
+        request_id = "",
+      }
+    }
+  }
+
+  // 2) Monitoring components log in logfmt (level=info / level=INFO).
+  //    Extract and normalise the level so one "level" label works everywhere.
+  stage.match {
+    selector = "{service=~\"prometheus|alertmanager|loki|alloy|grafana|node-exporter|cadvisor\"}"
+
+    stage.logfmt {
+      mapping = { level = "level" }
+    }
+
+    stage.template {
+      source   = "level"
+      template = "{{ if .Value }}{{ ToLower .Value }}{{ end }}"
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+}
+
+// ------------------------------------------------------------------ output
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+  external_labels = {
+    environment = sys.env("ENVIRONMENT"),
+  }
+}
