@@ -1,6 +1,6 @@
 # Direct runtime dependencies. requirements.txt (with hashes) is generated from
 # this file:
 #   uv pip compile requirements.in --generate-hashes --universal --python-version 3.13 -o requirements.txt
-fastapi==0.168.0
-uvicorn==0.56.0
-prometheus-client==0.26.0
+fastapi==0.168.3
+uvicorn==0.58.0
+prometheus-client==0.27.0
